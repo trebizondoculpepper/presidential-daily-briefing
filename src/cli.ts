@@ -1706,9 +1706,10 @@ async function runIssue(
               : `${repository} has no verified local checkout.`,
         };
       }
-      let loaded;
+      // An absent .github/triage.toml is not an unmanaged checkout: loadConfig supplies the
+      // documented defaults, as `pdb config list` does (#1119). Malformed policy still refuses.
       try {
-        loaded = await loadConfig(target.root, fs);
+        await loadConfig(target.root, fs);
       } catch (error) {
         return {
           verified: false,
@@ -1716,12 +1717,6 @@ async function runIssue(
             error instanceof ConfigError
               ? error.message
               : `Cannot read repository policy in ${target.root}.`,
-        };
-      }
-      if (loaded.format === null) {
-        return {
-          verified: false,
-          reason: `No PDB policy configuration (.github/triage.toml) found in ${target.root}; ${repository} is not a PDB-managed checkout.`,
         };
       }
       return { verified: true, repository: target.repository };

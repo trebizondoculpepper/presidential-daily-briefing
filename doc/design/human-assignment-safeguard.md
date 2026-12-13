@@ -18,7 +18,7 @@ Human-directed exceptions are visible overrides, not fabricated assignment facts
 
 ## New PDB issues are human-owned from creation
 
-PDB-managed creation requires a verified checkout/policy context matching the target repository, including an explicitly selected registered local project when appropriate. Create the issue with the resolved creating/employing human as its default assignee, plus the correct target-project labels and other rule-derived defaults. This is human ownership, not an automatic agent claim. A later human-directed reassignment is allowed.
+PDB-managed creation requires a verified checkout matching the target repository (its Git remote agrees with the selected repository); an absent `.github/triage.toml` means the documented default policy applies, not an unmanaged checkout, while a malformed policy file still refuses (#1119), including an explicitly selected registered local project when appropriate. Create the issue with the resolved creating/employing human as its default assignee, plus the correct target-project labels and other rule-derived defaults. This is human ownership, not an automatic agent claim. A later human-directed reassignment is allowed.
 
 If the target is unfamiliar/unmanaged or has no verified checkout, suggest ordinary `gh` issue creation instead; do not borrow the current checkout's process for another repository. Explicit human direction may choose that ordinary reporting path. Keep remote reporting separate from managed workflow admission.
 
