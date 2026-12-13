@@ -361,6 +361,8 @@ export interface Runtime {
   checkoutCheck?: typeof checkoutFreshness;
   /** #664: the employing human for a briefing; absent: not resolved (no \`human\` field). */
   briefingHuman?: (offline: boolean) => Promise<HumanContext>;
+  /** GitHub host that gh targets (GH_HOST); injected in tests, read from the environment otherwise. */
+  ghHost?: string;
   /** First-use onboarding hint store (#351); tests inject it so no real cache is touched. */
   firstUseHint?: (project: string, version: string) => Promise<boolean>;
   stderr?: (text: string) => void;
@@ -1686,6 +1688,15 @@ async function runIssue(
     readStdin: readStdinBounded,
     stderr,
     targetContext: async (repository) => {
+      // Verified checkouts are github.com remotes only, so gh must post to github.com too;
+      // otherwise GH_HOST could send the issue to a same-named repository elsewhere (#1212).
+      const ghHost = (runtime.ghHost ?? process.env.GH_HOST)?.trim().toLowerCase();
+      if (ghHost && ghHost !== "github.com") {
+        return {
+          verified: false,
+          reason: `GH_HOST is ${ghHost}, but the verified checkout's remote is on github.com.`,
+        };
+      }
       const cwd = runtime.config?.cwd ?? runtime.guide?.cwd ?? process.cwd();
       const git =
         runtime.config?.gitService ??

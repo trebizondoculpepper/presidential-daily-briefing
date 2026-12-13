@@ -408,6 +408,41 @@ describe("effective identity in actual CLI results (#677)", () => {
       expect(posts.some((p) => p.endsWith("/issues"))).toBe(true);
     }));
 
+  it("refuses without posting when GH_HOST names a host other than the github.com checkout", async () =>
+    fixture(async (f) => {
+      await create(f, "designer");
+      let posts = 0;
+      const report = await invoke(
+        {
+          ...runtimeFor(f, []),
+          ghHost: "ghe.example.com",
+          issueCreate: {
+            operationId: () => "0123456789abcdef0123456789abcdef",
+            rest: async (path) =>
+              path === "user"
+                ? { status: 200, body: { login: "owner" } }
+                : {
+                    status: 200,
+                    body: {
+                      full_name: f.repository,
+                      id: 1,
+                      node_id: "R_1",
+                      has_issues: true,
+                      permissions: { push: true },
+                    },
+                  },
+            post: async () => {
+              posts++;
+              throw new Error("must not post");
+            },
+          },
+        },
+        ["issue", "create", "--title", "Wrong host", "--body", "x", "--json"],
+      );
+      expect(JSON.stringify(report.document)).toContain("UNVERIFIED_TARGET_CONTEXT");
+      expect(posts).toBe(0);
+    }));
+
   it("prepares estimator attribution before the configured disabled-metric result", async () =>
     fixture(async (f) => {
       await mkdir(f.root + "/.github");
