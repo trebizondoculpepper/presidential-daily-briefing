@@ -217,6 +217,7 @@ describe("routine briefing: discover all, rank, hydrate only the shortlist (#368
       expect(full.report.shortlist).toBeUndefined();
     });
 
+  // Several full briefings over 122 items: about 6 s locally, over the 20 s default on Windows CI.
   it("hydrates only the shortlist of a large repository and discloses the rest", async () => {
     const issues = Array.from({ length: 120 }, (_, i) => ready(i + 1));
     const owned = ready(121, ["status:in-progress", "agent:kavya"]);
@@ -285,7 +286,7 @@ describe("routine briefing: discover all, rank, hydrate only the shortlist (#368
     // Delivery records on unhydrated issues are unknown, never "no delivery".
     expect(report.delivery?.complete).toBe(false);
     expect(report.delivery?.omissions.at(-1)).toContain("not hydrated are unknown");
-  });
+  }, 60_000);
 
   it("never shows an item it could not hydrate, and never as clean evidence", async () => {
     // Ten eligible tickets; the selector wants all of them, but only three may be hydrated.

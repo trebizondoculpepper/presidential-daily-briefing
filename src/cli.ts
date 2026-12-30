@@ -1664,14 +1664,6 @@ async function runIssue(
     throw new Error(issueCreateUsage);
   }
   if (values.title === undefined) throw new Error(`--title is required. ${issueCreateUsage}`);
-  if (identity) {
-    values.repo ??= await runtime.currentRepository();
-    values.agent = await commandActor(
-      { ...values, dryRun: !!values["dry-run"] },
-      identity,
-      issueCreateUsage,
-    );
-  }
   const stderr = runtime.stderr ?? ((text: string) => process.stderr.write(text));
   const hasLegacyOverrides =
     runtime.rest !== undefined ||
@@ -1732,8 +1724,17 @@ async function runIssue(
       }
       return { verified: true, repository: target.repository };
     },
-    ...(identity?.result
-      ? { employingHuman: async () => identity.result!.human }
+    ...(identity
+      ? {
+          // createIssue calls this only for an accepted target (#1214); the human is read after it.
+          resolveAgent: (repository) =>
+            commandActor(
+              { ...values, repo: repository, dryRun: !!values["dry-run"] },
+              identity,
+              issueCreateUsage,
+            ),
+          employingHuman: async () => identity.result!.human,
+        }
       : runtime.briefingHuman
         ? { employingHuman: () => runtime.briefingHuman!(false) }
         : {}),

@@ -108,6 +108,8 @@ async function setup(args: string[], gated = false): Promise<Setup> {
   };
   const read: ServeReadRuntime = {
     collect: collectorFor(clock, collects, signals)(gate),
+    // Fixed budget clock: wall-clock budget overruns on a slow runner are not part of this comparison (#724).
+    engineClock: () => 0,
     dependencyReport: async (repository, number) => ({
       schemaVersion: 1,
       repository,
@@ -298,6 +300,7 @@ describe("pdb serve HTTP MCP (#373)", () => {
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const runtime = {
       collect: collectorFor(s.clock, [], [])(),
+      engineClock: () => 0,
       dependencyReport: async () => {
         throw new Error("unused");
       },
