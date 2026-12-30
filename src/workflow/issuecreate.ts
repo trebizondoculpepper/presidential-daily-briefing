@@ -34,8 +34,9 @@ export const issueCreateHelp = `${issueCreateUsage}
 
 Create one issue in a verified PDB-managed repository checkout. Without --repo the current gh
 checkout's repository is used; the resolved target (canonical name and immutable ID) and verified
-policy context are checked before writing. New issues default to the creating/employing human as
-assignee (human ownership, not an automatic agent claim).
+policy context are checked before any local agent identity is prepared and before writing. A
+missing .github/triage.toml means the default policy; a malformed one refuses. New issues default
+to the creating/employing human as assignee (human ownership, not an automatic agent claim).
   --title TEXT       Required; one line, at most ${MAX_TITLE_CODE_POINTS} characters
   --body TEXT        Issue body text, or
   --body-file PATH   Read the body from a file; - reads standard input (not both with --body)
@@ -51,7 +52,8 @@ Arguments are passed to gh as data, never through a shell. The body gets a hidde
 (${ISSUE_CREATE_MARKER}) with an operation ID, the target ID and a digest of title, body and
 labels; it is a correlation receipt, not a claim, approval or signature. No status, claim or
 agent label is added. The issue writer never changes local checkout settings or identity. Normal CLI preparation
-may first reuse or safely initialize the selected local agent (see pdb --help).
+may reuse or safely initialize the selected local agent, but only once the target and labels are
+accepted: a refused target leaves no new identity (see pdb --help).
 
 Retries: exactly one create request is sent per invocation and none is ever retried
 automatically. After a timeout, 5xx or lost reply the outcome is "unknown": inspect the target's
@@ -83,6 +85,12 @@ export interface IssueCreateRuntime {
   stderr: (text: string) => void;
   /** Verify local checkout and PDB policy context for the target repository (#666). */
   targetContext?: (repository: string) => Promise<TargetCreationContext>;
+  /**
+   * Prepare the reporting agent's local identity (may create one). Called only after the target,
+   * its checkout/policy context and the labels are accepted, so a refused target never leaves a
+   * new local identity behind (#1214, doc/design/effective-identity.md).
+   */
+  resolveAgent?: (repository: string) => Promise<string>;
   /** Resolved employing human (#664); falls back to the authenticated viewer login. */
   employingHuman?: () => Promise<HumanContext>;
 }
@@ -376,12 +384,27 @@ export async function createIssue(
     result.recovery = [ghArgs.map(shellQuote).join(" ")];
     return refuse(
       "UNVERIFIED_TARGET_CONTEXT",
-      `${reason} For unfamiliar, unmanaged, or no-checkout issue reporting, use ordinary gh instead of borrowing another checkout's PDB policy.`,
+      `${reason} Creating an issue with PDB needs a local checkout of ${fullName} on github.com with a valid repository policy (a missing .github/triage.toml means the defaults, so nothing has to be initialised); read-only commands have no such requirement. Run it from that checkout, or for unfamiliar, unmanaged, or no-checkout issue reporting use ordinary gh instead of borrowing another checkout's PDB policy.`,
     );
   }
 
   const effectiveLabels = normalizeLabels([...(context.defaultLabels ?? []), ...request.labels]);
   result.labels.requested = effectiveLabels;
+
+  // Labels: each must exist (this command never creates one). Setting labels needs push access;
+  // GitHub otherwise drops them, which is disclosed now and verified after creation.
+  for (const label of effectiveLabels) {
+    const labelResult = await issues.hasLabel(fullName, label);
+    if (!labelResult.ok) return readRefusal(labelResult, "label");
+    if (!labelResult.value)
+      return refuse(
+        "LABEL_MISSING",
+        `Label ${JSON.stringify(label)} does not exist on ${fullName}; this command never creates labels.`,
+      );
+  }
+  // Target, checkout, policy and labels are accepted: only now may local identity be prepared (#1214).
+  const agent = rt.resolveAgent ? await rt.resolveAgent(fullName) : request.agent;
+  result.agent = agent ?? null;
 
   // Default assignee is the resolved creating/employing human; explicit --assignee overrides it.
   // Human ownership is never an automatic agent claim.
@@ -398,17 +421,6 @@ export async function createIssue(
   }
   result.assignees.requested = effectiveAssignees;
 
-  // Labels: each must exist (this command never creates one). Setting labels needs push access;
-  // GitHub otherwise drops them, which is disclosed now and verified after creation.
-  for (const label of effectiveLabels) {
-    const labelResult = await issues.hasLabel(fullName, label);
-    if (!labelResult.ok) return readRefusal(labelResult, "label");
-    if (!labelResult.value)
-      return refuse(
-        "LABEL_MISSING",
-        `Label ${JSON.stringify(label)} does not exist on ${fullName}; this command never creates labels.`,
-      );
-  }
   if ((effectiveLabels.length || effectiveAssignees.length) && pushPermission !== true)
     result.warnings.push(
       pushPermission === false
@@ -421,7 +433,7 @@ export async function createIssue(
     repository: fullName,
     repositoryId: nodeId,
     digest: intentDigest(request.title, userBody, effectiveLabels, effectiveAssignees),
-    ...(request.agent ? { agent: request.agent } : {}),
+    ...(agent ? { agent } : {}),
   });
   const body = userBody ? `${userBody}\n\n${marker}` : marker;
   if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES)

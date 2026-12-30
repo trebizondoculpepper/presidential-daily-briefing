@@ -443,6 +443,112 @@ describe("effective identity in actual CLI results (#677)", () => {
       expect(posts).toBe(0);
     }));
 
+  describe("issue create checks the target before preparing an identity (#1214)", () => {
+    const target = (f: IdentityFixture, posts: string[], overrides: object = {}) => ({
+      operationId: () => "0123456789abcdef0123456789abcdef",
+      rest: async (path: string) =>
+        path === "user"
+          ? { status: 200, body: { login: "owner" } }
+          : path.includes("/labels/")
+            ? { status: 404, body: null }
+            : {
+                status: 200,
+                body: {
+                  full_name: f.repository,
+                  id: 1,
+                  node_id: "R_1",
+                  has_issues: true,
+                  permissions: { push: true },
+                  ...overrides,
+                },
+              },
+      post: async (path: string) => {
+        posts.push(path);
+        throw new Error("stop after the create request");
+      },
+    });
+    const flags = ["issue", "create", "--title", "Example", "--body", "Example", "--json"];
+    const selection = ["--entry", "codex", "--role", "designer"];
+
+    const cases: {
+      name: string;
+      error: string;
+      arrange?: (f: IdentityFixture) => Promise<unknown>;
+      runtime?: Partial<Runtime>;
+      overrides?: object;
+      flags?: string[];
+    }[] = [
+      {
+        name: "a malformed policy file",
+        error: "UNVERIFIED_TARGET_CONTEXT",
+        arrange: async (f) => {
+          await mkdir(f.root + "/.github");
+          await f.fs.writeText(f.root + "/.github/triage.toml", "not valid toml [");
+        },
+      },
+      {
+        name: "a GH_HOST other than github.com",
+        error: "UNVERIFIED_TARGET_CONTEXT",
+        runtime: { ghHost: "ghe.example.com" },
+      },
+      {
+        name: "another repository than the checkout",
+        error: "UNVERIFIED_TARGET_CONTEXT",
+        overrides: { full_name: "other/elsewhere" },
+        flags: ["--repo", "other/elsewhere"],
+      },
+      {
+        name: "an implicit target other than the checkout",
+        error: "UNVERIFIED_TARGET_CONTEXT",
+        runtime: { currentRepository: async () => "other/elsewhere" },
+        overrides: { full_name: "other/elsewhere" },
+      },
+      { name: "an archived repository", error: "ARCHIVED", overrides: { archived: true } },
+      { name: "a missing label", error: "LABEL_MISSING", flags: ["--label", "absent"] },
+    ];
+    for (const c of cases)
+      for (const selected of [[], selection])
+        it(`refuses ${c.name} first, ${selected.length ? "with" : "without"} a selected entry, writing nothing`, async () =>
+          fixture(async (f) => {
+            await c.arrange?.(f);
+            const before = await readdir(f.root, { recursive: true });
+            const posts: string[] = [];
+            const stderr: string[] = [];
+            const report = await invoke(
+              {
+                ...runtimeFor(f, stderr),
+                ...c.runtime,
+                issueCreate: target(f, posts, c.overrides),
+              },
+              [...flags, ...(c.flags ?? []), ...selected],
+            );
+            expect(report.code).toBe(1);
+            expect(report.document).toMatchObject({
+              kind: "issue-create",
+              status: "refused",
+              error: { id: c.error },
+            });
+            expect(stderr.join("")).not.toContain("agent identity");
+            expect(await f.fs.readText(f.file)).toBeNull();
+            expect(await readdir(f.root, { recursive: true })).toEqual(before);
+            expect(posts).toEqual([]);
+          }));
+
+    it("still creates a first identity and attributes the issue in an eligible checkout", async () =>
+      fixture(async (f) => {
+        const posts: string[] = [];
+        const report = await invoke({ ...runtimeFor(f, []), issueCreate: target(f, posts) }, [
+          ...flags,
+          ...selection,
+        ]);
+        const { agent, setup } = report.document.effectiveIdentity;
+        expect(setup.state).toBe("created");
+        expect(report.document.agent).toBe(agent);
+        expect(await f.fs.readText(f.file)).toContain(agent!);
+        expect(posts).toHaveLength(1);
+      }));
+  });
+
   it("prepares estimator attribution before the configured disabled-metric result", async () =>
     fixture(async (f) => {
       await mkdir(f.root + "/.github");
@@ -542,12 +648,12 @@ describe("effective identity in actual CLI results (#677)", () => {
 
   it.each(
     // Attributed operations only: a read never prepares an identity (#865), so it is covered by
-    // the unattributed-briefing tests rather than this setup-refusal matrix.
+    // the unattributed-briefing tests rather than this setup-refusal matrix. Issue creation refuses
+    // the target itself before identity preparation starts (#1214), covered separately.
     [
       ["claim", "7"],
       ["complete", "7"],
       ["submit", "7"],
-      ["issue", "create", "--title", "One"],
       ["estimate", "7", "--size", "S", "--rationale", "One"],
       ["deps", "add", "7", "--on", "2", "--note", "One"],
     ].map((command) => ({ command })),
