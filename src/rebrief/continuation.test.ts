@@ -268,6 +268,7 @@ describe("v2 second review regressions (#1074)", () => {
 describe("v2 private file store (#657)", () => {
   const dir = () => mkdtemp(join(tmpdir(), "pdb-continuation-"));
 
+  // 130 locked file-store sessions: about 5 s locally, over the 20 s default on Windows CI.
   it("persists digest-keyed records with no raw identifiers, past 3 offers and 128 events", async () => {
     const d = await dir();
     try {
@@ -304,7 +305,7 @@ describe("v2 private file store (#657)", () => {
     } finally {
       await rm(d, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   it("keeps v1 readable and unchanged, refuses future or corrupt state, and never re-creates", async () => {
     const d = await dir();

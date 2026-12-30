@@ -149,6 +149,8 @@ describe("repository-scoped experimental engine selection", () => {
     const runtime = {
       collect: async () => snapshot,
       currentRepository: async () => snapshot.repository,
+      // Fixed budget clock: wall-clock budget overruns on a slow runner are not part of this comparison (#724).
+      engineClock: () => 0,
       guide: local(),
       estimation: local(),
     };
